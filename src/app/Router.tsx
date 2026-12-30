@@ -1,4 +1,5 @@
 import { Route, Routes } from 'react-router-dom';
+import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 import { AppShell } from '@/components/layout/AppShell';
 import { AdminDashboardPage } from '@/pages/AdminDashboardPage';
 import { BuilderPortalPage } from '@/pages/BuilderPortalPage';
@@ -7,6 +8,7 @@ import { InvestmentCalculatorPage } from '@/pages/InvestmentCalculatorPage';
 import { InvestmentIntelligencePage } from '@/pages/InvestmentIntelligencePage';
 import { InvestorDashboardPage } from '@/pages/InvestorDashboardPage';
 import { LocalityIntelligencePage } from '@/pages/LocalityIntelligencePage';
+import { LoginPage } from '@/pages/LoginPage';
 import { MapExplorerPage } from '@/pages/MapExplorerPage';
 import { MarketDashboardPage } from '@/pages/MarketDashboardPage';
 import { MarketOverviewPage } from '@/pages/MarketOverviewPage';
@@ -16,6 +18,8 @@ import { ProfileSettingsPage } from '@/pages/ProfileSettingsPage';
 import { PropertyComparisonPage } from '@/pages/PropertyComparisonPage';
 import { PropertyDetailsPage } from '@/pages/PropertyDetailsPage';
 import { PropertyMarketplacePage } from '@/pages/PropertyMarketplacePage';
+import { RegisterPage } from '@/pages/RegisterPage';
+import { ResetPasswordPage } from '@/pages/ResetPasswordPage';
 import { WatchlistPage } from '@/pages/WatchlistPage';
 
 export function AppRouter() {
@@ -33,16 +37,62 @@ export function AppRouter() {
         <Route path="/compare" element={<PropertyComparisonPage />} />
         <Route path="/intelligence" element={<InvestmentIntelligencePage />} />
         <Route path="/map" element={<MapExplorerPage />} />
-        <Route path="/owner" element={<OwnerPortalPage />} />
-        <Route path="/builder" element={<BuilderPortalPage />} />
-        <Route path="/investor" element={<InvestorDashboardPage />} />
-        <Route path="/watchlist" element={<WatchlistPage />} />
-        <Route path="/enquiries" element={<EnquiriesPage />} />
+
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/register" element={<RegisterPage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
+
+        <Route
+          path="/owner"
+          element={
+            <ProtectedRoute requiredRoles={['owner']} featureName="Owner Portal">
+              <OwnerPortalPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/builder"
+          element={
+            <ProtectedRoute requiredRoles={['builder']} featureName="Builder Portal">
+              <BuilderPortalPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/investor"
+          element={
+            <ProtectedRoute featureName="Investor Dashboard">
+              <InvestorDashboardPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/watchlist"
+          element={
+            <ProtectedRoute featureName="Watchlist">
+              <WatchlistPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/enquiries"
+          element={
+            <ProtectedRoute featureName="Enquiries & Site Visits">
+              <EnquiriesPage />
+            </ProtectedRoute>
+          }
+        />
         <Route path="/settings" element={<ProfileSettingsPage />} />
-        <Route path="/admin" element={<AdminDashboardPage />} />
+        <Route
+          path="/admin"
+          element={
+            <ProtectedRoute requiredRoles={['admin']} featureName="Admin Dashboard">
+              <AdminDashboardPage />
+            </ProtectedRoute>
+          }
+        />
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </AppShell>
   );
 }
-

@@ -1,9 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Bell, CheckCheck, Database, Menu, Shield, UserCircle2 } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  Bell,
+  CheckCheck,
+  Database,
+  LogIn,
+  LogOut,
+  Menu,
+  Shield,
+  UserCircle2,
+} from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { getBackendAvailability } from '@/lib/supabase';
+import { useAuth } from '@/hooks/useAuth';
 import { useDemoSession } from '@/hooks/useDemoSession';
+import { useToast } from '@/hooks/useToast';
 import { Badge } from '@/components/common';
 import { SearchCommandBar } from '@/components/forms/SearchCommandBar';
 
@@ -13,6 +24,9 @@ export interface TopBarProps {
 }
 
 export function TopBar({ pageTitle, onOpenMobileMenu }: TopBarProps) {
+  const navigate = useNavigate();
+  const { authUser, signOut } = useAuth();
+  const { pushToast } = useToast();
   const {
     user,
     notifications,
@@ -39,6 +53,17 @@ export function TopBar({ pageTitle, onOpenMobileMenu }: TopBarProps) {
     document.addEventListener('mousedown', handleOutside);
     return () => document.removeEventListener('mousedown', handleOutside);
   }, []);
+
+  const handleLogout = async () => {
+    const res = await signOut();
+    setProfileOpen(false);
+    pushToast({
+      title: res.ok ? 'Signed out' : 'Sign out failed',
+      description: res.message,
+      variant: res.ok ? 'info' : 'error',
+    });
+    if (res.ok) navigate('/login');
+  };
 
   return (
     <header className="sticky top-0 z-30 h-14 border-b border-border bg-panel/95 backdrop-blur-sm px-3 sm:px-5 flex items-center justify-between gap-3">
@@ -69,9 +94,22 @@ export function TopBar({ pageTitle, onOpenMobileMenu }: TopBarProps) {
           className="hidden md:inline-flex items-center gap-1.5 rounded-lg border border-border bg-canvas/80 px-2.5 py-1 text-[11px] font-medium text-text-secondary hover:border-border-strong hover:text-text-primary"
           title={backend.statusMessage}
         >
-          <Database className="h-3.5 w-3.5 text-warning" aria-hidden="true" />
-          <span>{backend.isConfigured ? 'Supabase Env Ready' : 'Local Pilot Mode'}</span>
+          <Database
+            className={cn('h-3.5 w-3.5', backend.isConfigured ? 'text-positive' : 'text-warning')}
+            aria-hidden="true"
+          />
+          <span>{backend.isConfigured ? 'Supabase Env Ready' : 'Demo Showcase'}</span>
         </Link>
+
+        {!authUser ? (
+          <Link
+            to="/login"
+            className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-positive/40 bg-positive/15 px-2.5 h-8 text-xs font-semibold text-positive hover:bg-positive/25"
+          >
+            <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Sign In</span>
+          </Link>
+        ) : null}
 
         <div ref={notifRef} className="relative">
           <button
@@ -147,7 +185,10 @@ export function TopBar({ pageTitle, onOpenMobileMenu }: TopBarProps) {
             aria-expanded={profileOpen}
             className="flex items-center gap-2 rounded-lg border border-border bg-canvas/80 px-2.5 h-9 text-xs text-text-primary hover:bg-panel-elevated"
           >
-            <UserCircle2 className="h-4 w-4 text-info shrink-0" aria-hidden="true" />
+            <UserCircle2
+              className={cn('h-4 w-4 shrink-0', authUser ? 'text-positive' : 'text-info')}
+              aria-hidden="true"
+            />
             <span className="hidden sm:inline font-medium">{user.displayName}</span>
           </button>
 
@@ -158,19 +199,21 @@ export function TopBar({ pageTitle, onOpenMobileMenu }: TopBarProps) {
               className="absolute right-0 top-11 z-40 w-72 rounded-terminal border border-border-strong bg-panel p-3.5 shadow-dropdown space-y-3"
             >
               <div className="flex items-start justify-between gap-2 border-b border-border pb-2.5">
-                <div>
-                  <p className="text-xs font-semibold text-text-primary">{user.displayName}</p>
-                  <p className="text-[11px] text-text-muted">
-                    {user.isAuthenticated ? user.email : 'Unauthenticated Pilot Session'}
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-text-primary truncate">{user.displayName}</p>
+                  <p className="text-[11px] text-text-muted truncate">
+                    {user.isAuthenticated ? user.email : 'Not signed in'}
                   </p>
                 </div>
-                <Badge variant="info">{user.activeRole}</Badge>
+                <Badge variant={user.activeRole === 'admin' ? 'negative' : 'info'}>
+                  {user.activeRole}
+                </Badge>
               </div>
 
               <div className="rounded-lg border border-border bg-canvas/70 p-2.5 text-[11px] text-text-secondary space-y-1">
                 <div className="flex items-center gap-1.5 font-medium text-text-primary">
                   <Shield className="h-3.5 w-3.5 text-positive" aria-hidden="true" />
-                  <span>Role &amp; Privacy Guardrails</span>
+                  <span>Server-Enforced Roles</span>
                 </div>
                 <p>
                   New accounts default to <code className="text-text-primary">buyer_investor</code>.
@@ -194,19 +237,30 @@ export function TopBar({ pageTitle, onOpenMobileMenu }: TopBarProps) {
                   Watchlist
                 </Link>
                 <Link
-                  to="/admin"
-                  onClick={() => setProfileOpen(false)}
-                  className="rounded-md border border-border px-2.5 py-1.5 text-text-secondary hover:bg-panel-elevated hover:text-text-primary"
-                >
-                  Admin CSV
-                </Link>
-                <Link
                   to="/settings"
                   onClick={() => setProfileOpen(false)}
                   className="rounded-md border border-border px-2.5 py-1.5 text-text-secondary hover:bg-panel-elevated hover:text-text-primary"
                 >
                   Settings
                 </Link>
+                {authUser ? (
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="inline-flex items-center gap-1 rounded-md border border-negative/40 px-2.5 py-1.5 text-negative hover:bg-negative/10"
+                  >
+                    <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Sign Out</span>
+                  </button>
+                ) : (
+                  <Link
+                    to="/login"
+                    onClick={() => setProfileOpen(false)}
+                    className="rounded-md border border-positive/40 px-2.5 py-1.5 text-positive hover:bg-positive/10"
+                  >
+                    Sign In
+                  </Link>
+                )}
               </div>
             </div>
           ) : null}

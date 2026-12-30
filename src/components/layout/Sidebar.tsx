@@ -1,6 +1,7 @@
 import { NavLink } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Lock, X } from 'lucide-react';
 import { cn } from '@/lib/cn';
+import { useAuth } from '@/hooks/useAuth';
 import { useDemoSession } from '@/hooks/useDemoSession';
 import { APP_ROUTES, NAV_GROUPS } from '@/services/navigationService';
 import { Badge } from '@/components/common';
@@ -20,6 +21,7 @@ export function Sidebar({
   onCloseMobile,
 }: SidebarProps) {
   const { user } = useDemoSession();
+  const { hasRole } = useAuth();
 
   const navContent = (isMobile: boolean) => (
     <div className="flex h-full flex-col bg-panel border-r border-border">
@@ -86,7 +88,10 @@ export function Sidebar({
 
               <ul className="space-y-0.5">
                 {items.map((route) => {
-                  const isRestrictedPreview = route.group === 'Portals & Admin';
+                  const locked =
+                    (route.id === 'owner-portal' && !hasRole('owner') && !hasRole('admin')) ||
+                    (route.id === 'builder-portal' && !hasRole('builder') && !hasRole('admin')) ||
+                    (route.id === 'admin-dashboard' && !hasRole('admin'));
                   return (
                     <li key={route.id}>
                       <NavLink
@@ -110,7 +115,7 @@ export function Sidebar({
                             <span className="truncate">{route.label}</span>
                           )}
                         </span>
-                        {(!collapsed || isMobile) && isRestrictedPreview ? (
+                        {(!collapsed || isMobile) && locked ? (
                           <Lock className="h-3 w-3 text-text-muted shrink-0" aria-hidden="true" />
                         ) : null}
                       </NavLink>
@@ -128,18 +133,20 @@ export function Sidebar({
           <div className="rounded-lg border border-border bg-canvas/70 p-2.5 space-y-1">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-medium text-text-secondary">Active Role</span>
-              <Badge variant="info">buyer_investor</Badge>
+              <Badge variant={user.activeRole === 'admin' ? 'negative' : 'info'}>
+                {user.activeRole}
+              </Badge>
             </div>
-            <p className="text-[10px] text-text-muted leading-snug">
-              {user.displayName} • Elevated roles require admin approval.
+            <p className="text-[10px] text-text-muted leading-snug truncate">
+              {user.displayName} • {user.isAuthenticated ? 'Authenticated' : 'Guest Session'}
             </p>
           </div>
         ) : (
           <div
-            title="Active Role: buyer_investor (Default)"
+            title={`Active Role: ${user.activeRole}`}
             className="mx-auto flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-canvas/70 text-[10px] font-semibold text-info"
           >
-            BI
+            {user.activeRole.slice(0, 2).toUpperCase()}
           </div>
         )}
       </div>

@@ -1,8 +1,17 @@
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
-import type { UserRoleContext } from '@/types/auth';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+import type { Session, User } from '@supabase/supabase-js';
+import type { RoleApprovalStatus, UserRole, UserRoleContext } from '@/types/auth';
 import type { MarketObservationRecord } from '@/types/kurla';
 import type { NotificationItem, ToastMessage } from '@/types/ui';
 import { parseMarketObservationCsv } from '@/lib/csvImporter';
+import { getSupabaseClient } from '@/lib/supabase';
+import { fetchUserProfileAndRoles } from '@/services/authService';
 import { DATA_SOURCES_CATALOG } from '@/services/dataSourcesCatalog';
 import { INITIAL_SYSTEM_NOTIFICATIONS } from '@/services/demoData';
 import {
@@ -10,6 +19,24 @@ import {
   KURLA_DEMO_SHOWCASE_OBSERVATIONS,
   KURLA_GEO_HIERARCHY,
 } from '@/services/kurlaData';
+import {
+  loadObservationsFromSupabase,
+  persistCsvBatchToSupabase,
+  reviewObservationInSupabase,
+} from '@/services/observationsService';
+import {
+  fetchUserWatchlist,
+  toggleWatchLocalityInDb,
+  toggleWatchPropertyInDb,
+} from '@/services/workspaceDbService';
+import {
+  AuthContext,
+  useAuth,
+  type AuthActionResult,
+  type AuthContextValue,
+  type SellerRoleRequestRecord,
+  type UserProfileRecord,
+} from '@/hooks/useAuth';
 import { DemoSessionContext, type DemoSessionContextValue } from '@/hooks/useDemoSession';
 import {
   MarketObservationsContext,
@@ -17,18 +44,6 @@ import {
   type MarketObservationsContextValue,
 } from '@/hooks/useMarketObservations';
 import { ToastContext, type ToastInput } from '@/hooks/useToast';
-
-const DEFAULT_USER: UserRoleContext = {
-  id: 'guest-demo-buyer',
-  displayName: 'Guest Investor',
-  email: null,
-  baseRole: 'buyer_investor',
-  activeRole: 'buyer_investor',
-  ownerApproval: 'none',
-  builderApproval: 'none',
-  isAuthenticated: false,
-  isDemoSession: true,
-};
 
 function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -56,37 +71,346 @@ function ToastProvider({ children }: { children: ReactNode }) {
   return <ToastContext.Provider value={value}>{children}</ToastContext.Provider>;
 }
 
+function deriveRoleApproval(
+  roles: UserRole[],
+  requests: SellerRoleRequestRecord[],
+  target: 'owner' | 'builder'
+): RoleApprovalStatus {
+  if (roles.includes(target)) return 'approved';
+  const latest = requests.find((r) => r.requestedRole === target);
+  if (!latest) return 'none';
+  return latest.status;
+}
+
+function AuthProvider({ children }: { children: ReactNode }) {
+  const client = getSupabaseClient();
+  const isConfigured = Boolean(client);
+
+  const [loading, setLoading] = useState<boolean>(isConfigured);
+  const [session, setSession] = useState<Session | null>(null);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [profile, setProfile] = useState<UserProfileRecord | null>(null);
+  const [roles, setRoles] = useState<UserRole[]>(['buyer_investor']);
+  const [myRoleRequests, setMyRoleRequests] = useState<SellerRoleRequestRecord[]>([]);
+
+  const loadAccountData = useCallback(async (uid: string) => {
+    const res = await fetchUserProfileAndRoles(uid);
+    setProfile(res.profile);
+    setRoles(res.roles);
+    setMyRoleRequests(res.requests);
+  }, []);
+
+  const refreshAuthData = useCallback(async () => {
+    if (!authUser) return;
+    await loadAccountData(authUser.id);
+  }, [authUser, loadAccountData]);
+
+  useEffect(() => {
+    if (!client) {
+      setLoading(false);
+      return;
+    }
+
+    let mounted = true;
+
+    void client.auth.getSession().then(async ({ data }) => {
+      if (!mounted) return;
+      const currentSession = data.session ?? null;
+      setSession(currentSession);
+      setAuthUser(currentSession?.user ?? null);
+      if (currentSession?.user) {
+        await loadAccountData(currentSession.user.id);
+      }
+      if (mounted) setLoading(false);
+    });
+
+    const { data: subscription } = client.auth.onAuthStateChange(
+      async (_event, nextSession) => {
+        if (!mounted) return;
+        setSession(nextSession);
+        setAuthUser(nextSession?.user ?? null);
+        if (nextSession?.user) {
+          await loadAccountData(nextSession.user.id);
+        } else {
+          setProfile(null);
+          setRoles(['buyer_investor']);
+          setMyRoleRequests([]);
+        }
+        setLoading(false);
+      }
+    );
+
+    return () => {
+      mounted = false;
+      subscription.subscription.unsubscribe();
+    };
+  }, [client, loadAccountData]);
+
+  const signUp: AuthContextValue['signUp'] = useCallback(
+    async ({ email, password, fullName }) => {
+      if (!client) {
+        return { ok: false, message: 'Supabase credentials are not configured.' };
+      }
+      const { data, error } = await client.auth.signUp({
+        email,
+        password,
+        options: {
+          data: { full_name: fullName },
+          emailRedirectTo: `${window.location.origin}/login`,
+        },
+      });
+      if (error) return { ok: false, message: error.message };
+
+      const needsConfirmation = Boolean(data.user && !data.session);
+      return {
+        ok: true,
+        requiresEmailVerification: needsConfirmation,
+        message: needsConfirmation
+          ? 'Account created! Check your email to confirm your address before signing in.'
+          : 'Account created and signed in with default buyer_investor role.',
+      };
+    },
+    [client]
+  );
+
+  const signIn: AuthContextValue['signIn'] = useCallback(
+    async ({ email, password }) => {
+      if (!client) {
+        return { ok: false, message: 'Supabase credentials are not configured.' };
+      }
+      const { error } = await client.auth.signInWithPassword({ email, password });
+      if (error) return { ok: false, message: error.message };
+      return { ok: true, message: 'Signed in successfully.' };
+    },
+    [client]
+  );
+
+  const signOut: AuthContextValue['signOut'] = useCallback(async () => {
+    if (!client) {
+      return { ok: false, message: 'Supabase credentials are not configured.' };
+    }
+    const { error } = await client.auth.signOut();
+    if (error) return { ok: false, message: error.message };
+    return { ok: true, message: 'Signed out.' };
+  }, [client]);
+
+  const sendPasswordReset: AuthContextValue['sendPasswordReset'] = useCallback(
+    async (email) => {
+      if (!client) {
+        return { ok: false, message: 'Supabase credentials are not configured.' };
+      }
+      const { error } = await client.auth.resetPasswordForEmail(email, {
+        redirectTo: `${window.location.origin}/reset-password`,
+      });
+      if (error) return { ok: false, message: error.message };
+      return {
+        ok: true,
+        message: 'If an account matches that email, a password reset link has been sent.',
+      };
+    },
+    [client]
+  );
+
+  const updatePassword: AuthContextValue['updatePassword'] = useCallback(
+    async (newPassword) => {
+      if (!client) {
+        return { ok: false, message: 'Supabase credentials are not configured.' };
+      }
+      const { error } = await client.auth.updateUser({ password: newPassword });
+      if (error) return { ok: false, message: error.message };
+      return { ok: true, message: 'Password updated successfully.' };
+    },
+    [client]
+  );
+
+  const updateProfile: AuthContextValue['updateProfile'] = useCallback(
+    async ({ fullName, phone, preferredAreaUnit }): Promise<AuthActionResult> => {
+      if (!client || !authUser) {
+        return { ok: false, message: 'Sign in with a live Supabase account to update profile.' };
+      }
+      const { error } = await client
+        .from('profiles')
+        .update({
+          full_name: fullName.trim(),
+          phone: phone?.trim() || null,
+          preferred_area_unit: preferredAreaUnit,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', authUser.id);
+
+      if (error) return { ok: false, message: error.message };
+      await loadAccountData(authUser.id);
+      return { ok: true, message: 'Profile saved to Supabase.' };
+    },
+    [authUser, client, loadAccountData]
+  );
+
+  const requestSellerRole: AuthContextValue['requestSellerRole'] = useCallback(
+    async ({ requestedRole, organizationName, reraRegistrationNo, evidenceNotes }) => {
+      if (!client || !authUser) {
+        return { ok: false, message: 'Sign in required before submitting a verification request.' };
+      }
+      const { error } = await client.rpc('fn_request_seller_role', {
+        p_requested_role: requestedRole,
+        p_organization_name: organizationName,
+        p_rera_no: reraRegistrationNo || null,
+        p_evidence_notes: evidenceNotes,
+      });
+      if (error) return { ok: false, message: error.message };
+      await loadAccountData(authUser.id);
+      return {
+        ok: true,
+        message: `Verification request for ${requestedRole} submitted for Admin review.`,
+      };
+    },
+    [authUser, client, loadAccountData]
+  );
+
+  const hasRole = useCallback((role: UserRole) => roles.includes(role), [roles]);
+
+  const primaryRole: UserRole = useMemo(() => {
+    if (roles.includes('admin')) return 'admin';
+    if (roles.includes('builder')) return 'builder';
+    if (roles.includes('owner')) return 'owner';
+    return 'buyer_investor';
+  }, [roles]);
+
+  const ownerRequestStatus = useMemo(
+    () => deriveRoleApproval(roles, myRoleRequests, 'owner'),
+    [myRoleRequests, roles]
+  );
+  const builderRequestStatus = useMemo(
+    () => deriveRoleApproval(roles, myRoleRequests, 'builder'),
+    [myRoleRequests, roles]
+  );
+
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      isConfigured,
+      loading,
+      session,
+      authUser,
+      profile,
+      roles,
+      primaryRole,
+      ownerRequestStatus,
+      builderRequestStatus,
+      myRoleRequests,
+      hasRole,
+      signUp,
+      signIn,
+      signOut,
+      sendPasswordReset,
+      updatePassword,
+      updateProfile,
+      requestSellerRole,
+      refreshAuthData,
+    }),
+    [
+      isConfigured,
+      loading,
+      session,
+      authUser,
+      profile,
+      roles,
+      primaryRole,
+      ownerRequestStatus,
+      builderRequestStatus,
+      myRoleRequests,
+      hasRole,
+      signUp,
+      signIn,
+      signOut,
+      sendPasswordReset,
+      updatePassword,
+      updateProfile,
+      requestSellerRole,
+      refreshAuthData,
+    ]
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
 function DemoSessionProvider({ children }: { children: ReactNode }) {
-  const [watchlistPropertyIds, setWatchlistPropertyIds] = useState<string[]>(['demo-kurla-01']);
-  const [watchlistLocalitySlugs, setWatchlistLocalitySlugs] = useState<string[]>([
-    'kurla-east',
-    'kurla-west',
-  ]);
-  const [comparePropertyIds, setComparePropertyIds] = useState<string[]>([
-    'demo-kurla-01',
-    'demo-kurla-02',
-  ]);
+  const { isConfigured, authUser, profile, primaryRole, ownerRequestStatus, builderRequestStatus } =
+    useAuth();
+
+  const [watchlistPropertyIds, setWatchlistPropertyIds] = useState<string[]>(
+    isConfigured ? [] : ['demo-kurla-01']
+  );
+  const [watchlistLocalitySlugs, setWatchlistLocalitySlugs] = useState<string[]>(
+    isConfigured ? [] : ['kurla-east', 'kurla-west']
+  );
+  const [comparePropertyIds, setComparePropertyIds] = useState<string[]>(
+    isConfigured ? [] : ['demo-kurla-01', 'demo-kurla-02']
+  );
   const [notifications, setNotifications] = useState<NotificationItem[]>(
     INITIAL_SYSTEM_NOTIFICATIONS
   );
 
-  const toggleWatchProperty = useCallback((propertyId: string): boolean => {
-    let exists = false;
-    setWatchlistPropertyIds((prev) => {
-      exists = prev.includes(propertyId);
-      return exists ? prev.filter((id) => id !== propertyId) : [...prev, propertyId];
+  useEffect(() => {
+    if (!isConfigured) return;
+    if (!authUser) {
+      setWatchlistPropertyIds([]);
+      setWatchlistLocalitySlugs([]);
+      return;
+    }
+    void fetchUserWatchlist(authUser.id).then((res) => {
+      setWatchlistPropertyIds(res.propertyIds);
+      setWatchlistLocalitySlugs(res.localitySlugs);
     });
-    return !exists;
-  }, []);
+  }, [authUser, isConfigured]);
 
-  const toggleWatchLocality = useCallback((slug: string): boolean => {
-    let exists = false;
-    setWatchlistLocalitySlugs((prev) => {
-      exists = prev.includes(slug);
-      return exists ? prev.filter((item) => item !== slug) : [...prev, slug];
-    });
-    return !exists;
-  }, []);
+  const userContext = useMemo<UserRoleContext>(
+    () => ({
+      id: authUser?.id ?? 'guest-demo-buyer',
+      displayName: profile?.fullName || authUser?.email?.split('@')[0] || 'Guest Investor',
+      email: authUser?.email ?? null,
+      baseRole: 'buyer_investor',
+      activeRole: primaryRole,
+      ownerApproval: ownerRequestStatus,
+      builderApproval: builderRequestStatus,
+      isAuthenticated: Boolean(authUser),
+      isDemoSession: !isConfigured || !authUser,
+    }),
+    [
+      authUser,
+      builderRequestStatus,
+      isConfigured,
+      ownerRequestStatus,
+      primaryRole,
+      profile?.fullName,
+    ]
+  );
+
+  const toggleWatchProperty = useCallback(
+    (propertyId: string): boolean => {
+      const currentlySaved = watchlistPropertyIds.includes(propertyId);
+      setWatchlistPropertyIds((prev) =>
+        currentlySaved ? prev.filter((id) => id !== propertyId) : [...prev, propertyId]
+      );
+      if (isConfigured && authUser) {
+        void toggleWatchPropertyInDb(authUser.id, propertyId, currentlySaved);
+      }
+      return !currentlySaved;
+    },
+    [authUser, isConfigured, watchlistPropertyIds]
+  );
+
+  const toggleWatchLocality = useCallback(
+    (slug: string): boolean => {
+      const currentlySaved = watchlistLocalitySlugs.includes(slug);
+      setWatchlistLocalitySlugs((prev) =>
+        currentlySaved ? prev.filter((item) => item !== slug) : [...prev, slug]
+      );
+      if (isConfigured && authUser) {
+        void toggleWatchLocalityInDb(authUser.id, slug, currentlySaved);
+      }
+      return !currentlySaved;
+    },
+    [authUser, isConfigured, watchlistLocalitySlugs]
+  );
 
   const toggleCompareProperty = useCallback(
     (propertyId: string): { added: boolean; limitReached: boolean } => {
@@ -120,7 +444,7 @@ function DemoSessionProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<DemoSessionContextValue>(
     () => ({
-      user: DEFAULT_USER,
+      user: userContext,
       watchlistPropertyIds,
       watchlistLocalitySlugs,
       comparePropertyIds,
@@ -133,6 +457,7 @@ function DemoSessionProvider({ children }: { children: ReactNode }) {
       markAllNotificationsRead,
     }),
     [
+      userContext,
       watchlistPropertyIds,
       watchlistLocalitySlugs,
       comparePropertyIds,
@@ -150,11 +475,18 @@ function DemoSessionProvider({ children }: { children: ReactNode }) {
 }
 
 function MarketObservationsProvider({ children }: { children: ReactNode }) {
+  const { isConfigured, authUser, hasRole } = useAuth();
+  const isAdmin = hasRole('admin');
+
   const [verifiedObservations, setVerifiedObservations] = useState<MarketObservationRecord[]>(
     INITIAL_VERIFIED_OBSERVATIONS
   );
   const [pendingObservations, setPendingObservations] = useState<MarketObservationRecord[]>([]);
   const [importJobs, setImportJobs] = useState<ImportJobSummary[]>([]);
+  const [loadingObservations, setLoadingObservations] = useState(false);
+  const [persistenceMode, setPersistenceMode] = useState<'supabase' | 'local-session'>(
+    'local-session'
+  );
   const [showDemoShowcase, setShowDemoShowcase] = useState(false);
 
   const validGeoNodes = useMemo(
@@ -166,45 +498,93 @@ function MarketObservationsProvider({ children }: { children: ReactNode }) {
     []
   );
 
-  const importCsvObservations = useCallback(
-    (csvText: string, fileName: string) => {
-      const summary = parseMarketObservationCsv(csvText, {
-        fileName,
+  const reloadObservations = useCallback(async () => {
+    if (!isConfigured) {
+      setPersistenceMode('local-session');
+      return;
+    }
+    setLoadingObservations(true);
+    const res = await loadObservationsFromSupabase(isAdmin);
+    setLoadingObservations(false);
+    if (res.connected) {
+      setPersistenceMode('supabase');
+      setVerifiedObservations(res.verified);
+      setPendingObservations(res.pending);
+      setImportJobs(res.importJobs);
+    } else {
+      setPersistenceMode('local-session');
+    }
+  }, [isAdmin, isConfigured]);
+
+  useEffect(() => {
+    void reloadObservations();
+  }, [reloadObservations]);
+
+  const importCsvObservations: MarketObservationsContextValue['importCsvObservations'] =
+    useCallback(
+      async (csvText, fileName) => {
+        const summary = parseMarketObservationCsv(csvText, {
+          fileName,
+          validGeoNodes,
+          validSources,
+          existingRecords: [...verifiedObservations, ...pendingObservations],
+          allowSyntheticRows: false,
+        });
+
+        if (isConfigured && authUser && isAdmin && summary.accepted.length > 0) {
+          const dbRes = await persistCsvBatchToSupabase({
+            fileName,
+            userId: authUser.id,
+            totalRows: summary.totalRows,
+            rejectedCount: summary.errors.length,
+            validationErrors: summary.errors.map((e) => `Row ${e.rowNumber}: ${e.message}`),
+            accepted: summary.accepted,
+          });
+          if (dbRes.ok) {
+            await reloadObservations();
+            return summary;
+          }
+        }
+
+        if (summary.accepted.length > 0) {
+          setPendingObservations((prev) => [...summary.accepted, ...prev]);
+        }
+
+        setImportJobs((prev) => [
+          {
+            id: `job-${Date.now()}`,
+            fileName,
+            totalRows: summary.totalRows,
+            acceptedCount: summary.accepted.length,
+            rejectedCount: summary.errors.length,
+            duplicateCount: summary.duplicateCount,
+            importedAt: new Date().toISOString().slice(0, 19).replace('T', ' '),
+          },
+          ...prev,
+        ]);
+
+        return summary;
+      },
+      [
+        authUser,
+        isAdmin,
+        isConfigured,
+        pendingObservations,
+        reloadObservations,
         validGeoNodes,
         validSources,
-        existingRecords: [...verifiedObservations, ...pendingObservations],
-        allowSyntheticRows: false,
-      });
-
-      if (summary.accepted.length > 0) {
-        setPendingObservations((prev) => [...summary.accepted, ...prev]);
-      }
-
-      setImportJobs((prev) => [
-        {
-          id: `job-${Date.now()}`,
-          fileName,
-          totalRows: summary.totalRows,
-          acceptedCount: summary.accepted.length,
-          rejectedCount: summary.errors.length,
-          duplicateCount: summary.duplicateCount,
-          importedAt: new Date().toISOString().slice(0, 19).replace('T', ' '),
-        },
-        ...prev,
-      ]);
-
-      return summary;
-    },
-    [pendingObservations, validGeoNodes, validSources, verifiedObservations]
-  );
+        verifiedObservations,
+      ]
+    );
 
   const submitManualObservation: MarketObservationsContextValue['submitManualObservation'] =
     useCallback(
-      (obs) => {
+      async (obs) => {
         if (obs.priceType === 'synthetic_demo') {
           return {
             ok: false,
-            message: 'Synthetic demo observations cannot be entered into the genuine verification queue.',
+            message:
+              'Synthetic demo observations cannot be entered into the genuine verification queue.',
           };
         }
         const hasValue =
@@ -224,46 +604,97 @@ function MarketObservationsProvider({ children }: { children: ReactNode }) {
           verificationStatus: 'pending',
           isSyntheticDemo: false,
         };
+
+        if (isConfigured && authUser && isAdmin) {
+          const res = await persistCsvBatchToSupabase({
+            fileName: 'manual-admin-entry',
+            userId: authUser.id,
+            totalRows: 1,
+            rejectedCount: 0,
+            validationErrors: [],
+            accepted: [record],
+          });
+          if (!res.ok) {
+            return { ok: false, message: res.error ?? 'Failed saving manual observation.' };
+          }
+          await reloadObservations();
+          return { ok: true, message: 'Observation persisted to Supabase pending verification.' };
+        }
+
         setPendingObservations((prev) => [record, ...prev]);
         return {
           ok: true,
-          message: 'Manual observation queued for Admin review before index inclusion.',
+          message: 'Manual observation staged locally (connect Supabase + Admin auth for DB persistence).',
         };
       },
-      []
+      [authUser, isAdmin, isConfigured, reloadObservations]
     );
 
-  const approveObservation = useCallback((id: string) => {
-    setPendingObservations((prev) => {
-      const target = prev.find((item) => item.id === id);
-      if (target) {
-        setVerifiedObservations((curr) => [
-          { ...target, verificationStatus: 'verified' },
-          ...curr,
-        ]);
+  const approveObservation: MarketObservationsContextValue['approveObservation'] = useCallback(
+    async (id) => {
+      if (isConfigured && isAdmin) {
+        const res = await reviewObservationInSupabase(id, true);
+        if (!res.ok) return { ok: false, message: res.error };
+        await reloadObservations();
+        return { ok: true };
       }
-      return prev.filter((item) => item.id !== id);
-    });
-  }, []);
 
-  const rejectObservation = useCallback((id: string) => {
-    setPendingObservations((prev) => prev.filter((item) => item.id !== id));
-  }, []);
+      setPendingObservations((prev) => {
+        const target = prev.find((item) => item.id === id);
+        if (target) {
+          setVerifiedObservations((curr) => [
+            { ...target, verificationStatus: 'verified' },
+            ...curr,
+          ]);
+        }
+        return prev.filter((item) => item.id !== id);
+      });
+      return { ok: true };
+    },
+    [isAdmin, isConfigured, reloadObservations]
+  );
 
-  const approveAllPending = useCallback(() => {
-    let count = 0;
-    setPendingObservations((prev) => {
-      count = prev.length;
-      if (prev.length > 0) {
-        setVerifiedObservations((curr) => [
-          ...prev.map((item) => ({ ...item, verificationStatus: 'verified' as const })),
-          ...curr,
-        ]);
+  const rejectObservation: MarketObservationsContextValue['rejectObservation'] = useCallback(
+    async (id) => {
+      if (isConfigured && isAdmin) {
+        const res = await reviewObservationInSupabase(id, false);
+        if (!res.ok) return { ok: false, message: res.error };
+        await reloadObservations();
+        return { ok: true };
       }
-      return [];
-    });
-    return count;
-  }, []);
+      setPendingObservations((prev) => prev.filter((item) => item.id !== id));
+      return { ok: true };
+    },
+    [isAdmin, isConfigured, reloadObservations]
+  );
+
+  const approveAllPending: MarketObservationsContextValue['approveAllPending'] = useCallback(
+    async () => {
+      if (isConfigured && isAdmin) {
+        let approved = 0;
+        for (const item of pendingObservations) {
+          const res = await reviewObservationInSupabase(item.id, true);
+          if (res.ok) approved += 1;
+        }
+        await reloadObservations();
+        return approved;
+      }
+
+      let count = 0;
+      setPendingObservations((prev) => {
+        count = prev.length;
+        if (prev.length > 0) {
+          setVerifiedObservations((curr) => [
+            ...prev.map((item) => ({ ...item, verificationStatus: 'verified' as const })),
+            ...curr,
+          ]);
+        }
+        return [];
+      });
+      return count;
+    },
+    [isAdmin, isConfigured, pendingObservations, reloadObservations]
+  );
 
   const value = useMemo<MarketObservationsContextValue>(
     () => ({
@@ -271,6 +702,8 @@ function MarketObservationsProvider({ children }: { children: ReactNode }) {
       pendingObservations,
       demoObservations: KURLA_DEMO_SHOWCASE_OBSERVATIONS,
       importJobs,
+      loadingObservations,
+      persistenceMode,
       showDemoShowcase,
       setShowDemoShowcase,
       importCsvObservations,
@@ -278,17 +711,21 @@ function MarketObservationsProvider({ children }: { children: ReactNode }) {
       approveObservation,
       rejectObservation,
       approveAllPending,
+      reloadObservations,
     }),
     [
       verifiedObservations,
       pendingObservations,
       importJobs,
+      loadingObservations,
+      persistenceMode,
       showDemoShowcase,
       importCsvObservations,
       submitManualObservation,
       approveObservation,
       rejectObservation,
       approveAllPending,
+      reloadObservations,
     ]
   );
 
@@ -302,9 +739,11 @@ function MarketObservationsProvider({ children }: { children: ReactNode }) {
 export function AppProviders({ children }: { children: ReactNode }) {
   return (
     <ToastProvider>
-      <DemoSessionProvider>
-        <MarketObservationsProvider>{children}</MarketObservationsProvider>
-      </DemoSessionProvider>
+      <AuthProvider>
+        <DemoSessionProvider>
+          <MarketObservationsProvider>{children}</MarketObservationsProvider>
+        </DemoSessionProvider>
+      </AuthProvider>
     </ToastProvider>
   );
 }

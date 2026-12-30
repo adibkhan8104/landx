@@ -1,6 +1,7 @@
 export interface EnvConfigStatus {
   supabaseUrl: string | null;
   supabaseAnonKey: string | null;
+  keySource: 'VITE_SUPABASE_ANON_KEY' | 'VITE_SUPABASE_PUBLISHABLE_KEY' | null;
   mapStyleUrl: string | null;
   appMode: 'demo' | 'live';
   isSupabaseConfigured: boolean;
@@ -29,37 +30,55 @@ function readPublicEnvString(rawValue: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+/**
+ * Checks only public VITE_* client configuration.
+ * Supports VITE_SUPABASE_ANON_KEY or VITE_SUPABASE_PUBLISHABLE_KEY.
+ * Explicitly blocks service_role or sb_secret_* keys from frontend usage.
+ */
 export function getEnvConfigStatus(): EnvConfigStatus {
   const warnings: string[] = [];
   const rawUrl = import.meta.env.VITE_SUPABASE_URL;
   const rawAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+  const rawPubKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
   const rawMapStyle = import.meta.env.VITE_MAP_STYLE_URL;
   const rawAppMode = import.meta.env.VITE_APP_MODE;
 
   const supabaseUrl = normalizeUrl(rawUrl);
-  const supabaseAnonKey = readPublicEnvString(rawAnonKey);
+  const anonKey = readPublicEnvString(rawAnonKey);
+  const pubKey = readPublicEnvString(rawPubKey);
+  const effectiveKey = anonKey ?? pubKey;
+  const keySource = anonKey
+    ? 'VITE_SUPABASE_ANON_KEY'
+    : pubKey
+      ? 'VITE_SUPABASE_PUBLISHABLE_KEY'
+      : null;
+
   const mapStyleUrl = normalizeUrl(rawMapStyle);
 
   if (typeof rawUrl === 'string' && rawUrl.trim().length > 0 && !supabaseUrl) {
     warnings.push('VITE_SUPABASE_URL is present but is not a valid HTTP/HTTPS URL.');
   }
 
-  if (Boolean(supabaseUrl) !== Boolean(supabaseAnonKey)) {
+  if (Boolean(supabaseUrl) !== Boolean(effectiveKey)) {
     warnings.push(
-      'Both VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY are required to initialize Supabase.'
+      'Both VITE_SUPABASE_URL and a public key (VITE_SUPABASE_ANON_KEY or VITE_SUPABASE_PUBLISHABLE_KEY) are required to initialize Supabase.'
     );
   }
 
   let suspiciousSecretDetected = false;
-  if (supabaseAnonKey && supabaseAnonKey.toLowerCase().includes('service_role')) {
+  if (
+    effectiveKey &&
+    (effectiveKey.toLowerCase().includes('service_role') ||
+      effectiveKey.startsWith('sb_secret_'))
+  ) {
     suspiciousSecretDetected = true;
     warnings.push(
-      'Blocked suspicious key pattern in VITE_SUPABASE_ANON_KEY: service_role keys must never be exposed in frontend env vars.'
+      'Blocked secret key pattern in frontend env vars: service_role / sb_secret keys must never be exposed in browser code.'
     );
   }
 
   const isSupabaseConfigured =
-    Boolean(supabaseUrl) && Boolean(supabaseAnonKey) && !suspiciousSecretDetected;
+    Boolean(supabaseUrl) && Boolean(effectiveKey) && !suspiciousSecretDetected;
 
   let supabaseHostPreview: string | null = null;
   if (supabaseUrl) {
@@ -75,7 +94,8 @@ export function getEnvConfigStatus(): EnvConfigStatus {
 
   return {
     supabaseUrl,
-    supabaseAnonKey: suspiciousSecretDetected ? null : supabaseAnonKey,
+    supabaseAnonKey: suspiciousSecretDetected ? null : effectiveKey,
+    keySource: suspiciousSecretDetected ? null : keySource,
     mapStyleUrl,
     appMode,
     isSupabaseConfigured,

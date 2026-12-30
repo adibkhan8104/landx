@@ -16,15 +16,18 @@ export interface MarketObservationsContextValue {
   pendingObservations: MarketObservationRecord[];
   demoObservations: MarketObservationRecord[];
   importJobs: ImportJobSummary[];
+  loadingObservations: boolean;
+  persistenceMode: 'supabase' | 'local-session';
   showDemoShowcase: boolean;
   setShowDemoShowcase: (value: boolean) => void;
-  importCsvObservations: (csvText: string, fileName: string) => CsvImportSummary;
+  importCsvObservations: (csvText: string, fileName: string) => Promise<CsvImportSummary>;
   submitManualObservation: (
     obs: Omit<MarketObservationRecord, 'id' | 'collectionDate' | 'verificationStatus' | 'isSyntheticDemo'>
-  ) => { ok: boolean; message: string };
-  approveObservation: (id: string) => void;
-  rejectObservation: (id: string) => void;
-  approveAllPending: () => number;
+  ) => Promise<{ ok: boolean; message: string }>;
+  approveObservation: (id: string) => Promise<{ ok: boolean; message?: string }>;
+  rejectObservation: (id: string) => Promise<{ ok: boolean; message?: string }>;
+  approveAllPending: () => Promise<number>;
+  reloadObservations: () => Promise<void>;
 }
 
 export const MarketObservationsContext = createContext<MarketObservationsContextValue | null>(null);

@@ -37,6 +37,9 @@ describe('LANDX 16 routes and Kurla East / Kurla West Pilot workflows', () => {
     { path: '/enquiries', heading: /Enquiries & Site Visits/i },
     { path: '/settings', heading: /Profile & Settings/i },
     { path: '/admin', heading: /Admin Dashboard — Data Ingestion & Governance/i },
+    { path: '/login', heading: /Sign In to LANDX/i },
+    { path: '/register', heading: /Create LANDX Account/i },
+    { path: '/reset-password', heading: /Password Recovery/i },
   ];
 
   it.each(routesToVerify)('renders route $path cleanly', ({ path, heading }) => {

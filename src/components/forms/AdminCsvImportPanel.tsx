@@ -68,8 +68,8 @@ export function AdminCsvImportPanel() {
     reader.readAsText(file);
   };
 
-  const handleRunCsvImport = () => {
-    const summary = importCsvObservations(csvText, fileName);
+  const handleRunCsvImport = async () => {
+    const summary = await importCsvObservations(csvText, fileName);
     setLastSummary(summary);
     if (summary.accepted.length > 0) {
       pushToast({
@@ -89,13 +89,13 @@ export function AdminCsvImportPanel() {
     }
   };
 
-  const handleManualSubmit = (e: React.FormEvent) => {
+  const handleManualSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const node = kurlaNodes.find((n) => n.slug === manualGeoSlug);
     const src = DATA_SOURCES_CATALOG.find((s) => s.code === manualSourceCode);
     if (!node || !src) return;
 
-    const res = submitManualObservation({
+    const res = await submitManualObservation({
       geoSlug: node.slug,
       geoName: node.name,
       sourceCode: src.code,
@@ -327,8 +327,8 @@ export function AdminCsvImportPanel() {
             <Button
               size="sm"
               variant="primary"
-              onClick={() => {
-                const count = approveAllPending();
+              onClick={async () => {
+                const count = await approveAllPending();
                 pushToast({
                   title: `Approved ${count} observation(s)`,
                   description: 'Live Kurla charts updated with verified provenance.',
@@ -372,7 +372,9 @@ export function AdminCsvImportPanel() {
                     <Button
                       size="sm"
                       variant="primary"
-                      onClick={() => approveObservation(obs.id)}
+                      onClick={() => {
+                        void approveObservation(obs.id);
+                      }}
                       leftIcon={<Check className="h-3.5 w-3.5" aria-hidden="true" />}
                     >
                       Approve
@@ -380,7 +382,9 @@ export function AdminCsvImportPanel() {
                     <Button
                       size="sm"
                       variant="danger"
-                      onClick={() => rejectObservation(obs.id)}
+                      onClick={() => {
+                        void rejectObservation(obs.id);
+                      }}
                       leftIcon={<X className="h-3.5 w-3.5" aria-hidden="true" />}
                     >
                       Reject
