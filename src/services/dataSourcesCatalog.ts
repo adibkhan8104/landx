@@ -1,0 +1,129 @@
+import type { DataSourceSpec } from '@/types/kurla';
+
+/**
+ * Verified source intelligence catalog (Phase 2 Requirement 7).
+ * Documents real-world availability, access mechanisms, licensing terms, and limitations
+ * without claiming unavailable feeds are integrated.
+ */
+export const DATA_SOURCES_CATALOG: DataSourceSpec[] = [
+  {
+    code: 'IGR_EASR',
+    name: 'Maharashtra IGR & e-ASR (Ready Reckoner)',
+    category: 'Government Reference & Stamp Valuation',
+    officialUrl: 'https://igrmaharashtra.gov.in',
+    availableData:
+      'Zone-wise Annual Statement of Rates (ASR / Ready Reckoner) by Village/Division/CTS Zone and property class (Residential, Commercial, Open Land). Individual registered deed indices require manual search.',
+    geographicCoverage: 'Maharashtra statewide, including Mumbai Suburban / Kurla taluka zones.',
+    accessMethod: 'Manual web lookup via CAPTCHA-gated e-ASR & Sub-Registrar portals; API Setu covers citizen Leave & License document retrieval only.',
+    apiAvailability: 'No public REST/JSON API for e-ASR tables or bulk deed exports.',
+    licenseRestrictions: 'Proprietary state portal terms; automated scraping and commercial redistribution of raw valuation tables prohibited.',
+    updateFrequency: 'Annual (financial year ASR revision on April 1).',
+    limitations: 'Government reference rates often lag actual transaction clearing prices and cannot be pulled programmatically.',
+    integrationStatus: 'Manual CSV Ready',
+  },
+  {
+    code: 'MAHARERA',
+    name: 'MahaRERA Public Project Registry',
+    category: 'Regulatory Project & Promoter Registry',
+    officialUrl: 'https://maharera.mahaonline.gov.in',
+    availableData:
+      'Project registration numbers (e.g., P518... for Mumbai Suburban), promoter details, sanctioned building/unit counts, completion timelines, and Quarterly Progress Reports (QPRs).',
+    geographicCoverage: 'Maharashtra statewide; searchable by Mumbai Suburban / Kurla East / Kurla West.',
+    accessMethod: 'Manual official portal search per project/registration ID.',
+    apiAvailability: 'No official open developer REST API for bulk synchronization.',
+    licenseRestrictions: 'Portal terms restrict bulk automated harvesting; verification must link back to official authority certificates.',
+    updateFrequency: 'Quarterly (QPR updates) plus ad-hoc project extensions/modifications.',
+    limitations: 'Covers RERA-applicable new/redevelopment projects only; older resale cooperative societies without redevelopment are absent.',
+    integrationStatus: 'Manual CSV Ready',
+  },
+  {
+    code: 'RBI_HPI',
+    name: 'RBI House Price Index (DBIE)',
+    category: 'Macro City Price Index',
+    officialUrl: 'https://data.rbi.org.in',
+    availableData:
+      'Quarterly residential price index (Base 2022-23 = 100) compiled from state registration/stamp duty transaction records.',
+    geographicCoverage: '18 major Indian cities including Mumbai and Thane (city-level only).',
+    accessMethod: 'Public download from RBI Database on Indian Economy (DBIE) under Statistics > Real Sector > Prices & Wages.',
+    apiAvailability: 'Downloadable CSV/Excel tables via DBIE web portal; no micro-locality API.',
+    licenseRestrictions: 'Public official central bank statistical publication with attribution.',
+    updateFrequency: 'Quarterly (with ~1 quarter reporting lag).',
+    limitations: 'City-wide Mumbai composite only — does NOT separate Kurla East vs Kurla West or Commercial/Land segments.',
+    integrationStatus: 'Manual CSV Ready',
+  },
+  {
+    code: 'NHB_RESIDEX',
+    name: 'NHB RESIDEX Housing Price Index',
+    category: 'Lender Assessment & Market Survey Index',
+    officialUrl: 'https://residex.nhbonline.org.in',
+    availableData:
+      'Dual quarterly indices: HPI@Assessment Prices (bank/HFC valuation records) and HPI@Market Prices (under-construction developer/broker surveys), plus select micro-zone tables.',
+    geographicCoverage: '50 Indian cities including Mumbai micro-markets.',
+    accessMethod: 'Public web tables & downloadable historical CSV/XLS spreadsheets.',
+    apiAvailability: 'Web table downloads; no supported real-time JSON API.',
+    licenseRestrictions: 'Public institutional publication by National Housing Bank with source attribution.',
+    updateFrequency: 'Quarterly (Base updated to FY 2024–25 with linking factors).',
+    limitations: 'Covers residential apartments only and operates at quarterly macro/micro-zone lag rather than street/building granularity.',
+    integrationStatus: 'Manual CSV Ready',
+  },
+  {
+    code: 'BMC_MCGM',
+    name: 'BMC / MCGM Ward & Civic GIS Portal',
+    category: 'Municipal Boundaries & Civic Infrastructure',
+    officialUrl: 'https://dm.mcgm.gov.in',
+    availableData:
+      'Administrative ward reference maps (including L Ward governing Kurla), disaster/flooding maps, DP remarks, and civic utility notices.',
+    geographicCoverage: 'Greater Mumbai wards (A through T; L Ward covers Kurla).',
+    accessMethod: 'Official PDF reference maps and web GIS viewers; cleaned community GeoJSON extracts via civic repositories (OpenCity).',
+    apiAvailability: 'Fragmented municipal viewers; no single unified open GeoJSON API.',
+    licenseRestrictions: 'Municipal public reference notices; verify official Development Plan remarks directly with BMC before legal reliance.',
+    updateFrequency: 'Periodic / event-driven.',
+    limitations: 'Official bulk GeoJSON polygons are not consistently exposed via open APIs.',
+    integrationStatus: 'Public Reference Only',
+  },
+  {
+    code: 'OSM_ODBL',
+    name: 'OpenStreetMap (OSM) & Permitted Open Civic Datasets',
+    category: 'Open Spatial Roads, Transit & Landmarks',
+    officialUrl: 'https://www.openstreetmap.org',
+    availableData:
+      'Verified public road networks (LBS Marg, CST Road, S.G. Barve Marg, Kirol Road), railway stations (LTT, Kurla Junction, Tilak Nagar), and public landmarks.',
+    geographicCoverage: 'Global including detailed Kurla East & Kurla West street grids.',
+    accessMethod: 'Overpass API / BBBike extracts / GeoJSON export.',
+    apiAvailability: 'Public Overpass API (rate-limited) and bulk extracts.',
+    licenseRestrictions: 'Open Database License (ODbL): requires visible OpenStreetMap attribution and Share-Alike on derived spatial databases.',
+    updateFrequency: 'Continuous community edits.',
+    limitations: 'Contains spatial geometry and landuse labels only — contains zero property prices, yields, or RERA legality status.',
+    integrationStatus: 'Public Reference Only',
+  },
+  {
+    code: 'LICENSED_PROVIDERS',
+    name: 'Commercial Property Data Providers (CRE Matrix, PropEquity, Zapkey)',
+    category: 'Licensed Commercial Transaction & Lease Feeds',
+    officialUrl: null,
+    availableData:
+      'Normalized registered sale deeds, commercial lease abstracts, floor-wise tenant stacks, and developer inventory analytics.',
+    geographicCoverage: 'Mumbai / MMR micro-markets including Kurla & BKC fringe.',
+    accessMethod: 'Paid enterprise licensing agreement, API credentials, or bulk SFTP/CSV delivery.',
+    apiAvailability: 'Commercial REST APIs available only under active paid license.',
+    licenseRestrictions: 'Strict commercial NDA/redistribution limits; cannot be exposed without license.',
+    updateFrequency: 'Daily to Monthly depending on subscription tier.',
+    limitations: 'Requires paid enterprise contract; unavailable in zero-budget prototype environments.',
+    integrationStatus: 'Commercial License Required',
+  },
+  {
+    code: 'OWNER_BUILDER_PORTAL',
+    name: 'LANDX Verified Owner & Builder Submissions',
+    category: 'First-Party Platform Asking & Unit Inventory',
+    officialUrl: null,
+    availableData:
+      'Owner asking prices, rental expectations, carpet area disclosures, and builder project unit specs.',
+    geographicCoverage: 'Submitted properties across Kurla East, Kurla West, and MMR.',
+    accessMethod: 'Authenticated Owner & Builder Portals backed by Supabase RLS and private document buckets.',
+    apiAvailability: 'Internal Supabase PostgreSQL + Edge Functions (Phase 2/10).',
+    licenseRestrictions: 'Private ownership documents restricted to uploader & admins; public listings show approximate location only.',
+    updateFrequency: 'Real-time upon admin verification approval.',
+    limitations: 'Represents asking/supply expectations — strictly segregated from registered transaction indices.',
+    integrationStatus: 'Phase 2/10 Portal Queue',
+  },
+];
